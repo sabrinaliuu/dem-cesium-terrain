@@ -1,0 +1,191 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8" />
+  <title>臺北市地形 tpe_dem_20m_2020</title>
+  <script src="https://cesium.com/downloads/cesiumjs/releases/1.123/Build/Cesium/Cesium.js"></script>
+  <link href="https://cesium.com/downloads/cesiumjs/releases/1.123/Build/Cesium/Widgets/widgets.css" rel="stylesheet" />
+  <style>
+    html, body, #viewer { width: 100%; height: 100%; margin: 0; padding: 0; overflow: hidden; }
+    #overlay { position: absolute; top: 24px; left: 24px; z-index: 1; }
+    #title {
+      margin: 0 0 16px; font: bold 32px/1.2 sans-serif; color: #fff; letter-spacing: 2px;
+      text-shadow: 0 0 4px rgba(0, 0, 0, 0.9), 0 2px 6px rgba(0, 0, 0, 0.7);
+    }
+    #panel {
+      background: rgba(30, 30, 30, 0.85); color: #eee; padding: 12px 14px; border-radius: 6px;
+      font: 15px/2 sans-serif; width: 270px;
+    }
+    #panel label { display: block; }
+    #panel input[type=range] { width: 100%; }
+    #pick { font-family: monospace, monospace; }
+    #pickHint { margin-top: 8px; padding-top: 8px; border-top: 1px solid rgba(255, 255, 255, 0.35); }
+    #pick ul { margin: 0; padding-left: 1.2em; }
+  </style>
+</head>
+<body>
+  <div id="viewer"></div>
+  <div id="overlay">
+    <h1 id="title">臺北市地形展示</h1>
+    <div id="panel">
+      <label><input type="checkbox" id="terrainOn" checked /> 使用臺北地形</label>
+      <label><input type="checkbox" id="boundaryOn" checked /> 顯示臺北市邊界</label>
+      <label>垂直誇張 <span id="exagVal">1.0</span>x
+        <input type="range" id="exag" min="1" max="5" step="0.5" value="1" />
+      </label>
+      <div id="pickHint">點擊地表查詢高程</div>
+      <div id="pick"></div>
+    </div>
+  </div>
+
+  <script>
+    // 地形圖磚與本頁由同一個伺服器提供,路徑相對於本頁
+    const TERRAIN_URL = './tpe_dem_20m_2020';
+    // 切地形時使用的範圍邊界(CRS84)
+    const BOUNDARY_URL = './tpe_districts.geojson';
+
+    // 底圖:國土測繪中心正射影像
+    const photoImagery = new Cesium.UrlTemplateImageryProvider({
+      url: 'https://wmts.nlsc.gov.tw/wmts/PHOTO2/default/GoogleMapsCompatible/{z}/{y}/{x}',
+      maximumLevel: 19,
+      credit: '國土測繪中心',
+    });
+
+    const viewer = new Cesium.Viewer('viewer', {
+      baseLayer: new Cesium.ImageryLayer(photoImagery),
+      baseLayerPicker: false,
+      geocoder: false,
+      homeButton: false,
+      sceneModePicker: false,
+      navigationHelpButton: false,
+      animation: false,
+      timeline: false,
+      infoBox: false,
+      selectionIndicator: false,
+    });
+    viewer.scene.globe.depthTestAgainstTerrain = true;
+
+
+    const ellipsoidTerrain = new Cesium.EllipsoidTerrainProvider();
+    const terrainOnEl = document.getElementById('terrainOn');
+    let tpeTerrain = null;
+
+    Cesium.CesiumTerrainProvider.fromUrl(TERRAIN_URL)
+      .then((provider) => {
+        tpeTerrain = provider;
+        provider.errorEvent.addEventListener((e) => console.error('圖磚載入錯誤:', e.message));
+        if (terrainOnEl.checked) viewer.terrainProvider = provider;
+        console.log('地形已載入');
+      })
+      .catch((e) => console.error('地形載入失敗:', e));
+
+    // 邊界多邊形改以貼地折線繪製外框與內環,不填色;顯示與否依「顯示臺北市邊界」勾選狀態
+    const boundaryOnEl = document.getElementById('boundaryOn');
+    let boundarySource = null;
+
+    Cesium.GeoJsonDataSource.load(BOUNDARY_URL)
+      .then((dataSource) => {
+        boundarySource = dataSource;
+        dataSource.show = boundaryOnEl.checked;
+        const now = Cesium.JulianDate.now();
+        // 橘紅線加白色外框,在正射影像上與地表區隔
+        const lineStyle = {
+          width: 6,
+          material: new Cesium.PolylineOutlineMaterialProperty({
+            color: Cesium.Color.fromCssColorString('#FF4500'),
+            outlineColor: Cesium.Color.WHITE,
+            outlineWidth: 1.5,
+          }),
+          clampToGround: true,
+        };
+        const addRing = (positions) => {
+          dataSource.entities.add({
+            polyline: { ...lineStyle, positions: [...positions, positions[0]] },
+          });
+        };
+        for (const entity of dataSource.entities.values.slice()) {
+          if (!entity.polygon) continue;
+          const hierarchy = entity.polygon.hierarchy.getValue(now);
+          addRing(hierarchy.positions);
+          (hierarchy.holes || []).forEach((hole) => addRing(hole.positions));
+          dataSource.entities.remove(entity);
+        }
+        return viewer.dataSources.add(dataSource);
+      })
+      .catch((e) => console.error('邊界載入失敗:', e));
+
+    viewer.camera.setView({
+      destination: Cesium.Cartesian3.fromDegrees(121.55, 24.90, 9000),
+      orientation: {
+        heading: Cesium.Math.toRadians(0),
+        pitch: Cesium.Math.toRadians(-25),
+        roll: 0,
+      },
+    });
+
+    boundaryOnEl.addEventListener('change', (e) => {
+      if (boundarySource) boundarySource.show = e.target.checked;
+    });
+
+    terrainOnEl.addEventListener('change', (e) => {
+      if (!tpeTerrain) return;
+      viewer.terrainProvider = e.target.checked ? tpeTerrain : ellipsoidTerrain;
+    });
+
+    document.getElementById('exag').addEventListener('input', (e) => {
+      const v = Number(e.target.value);
+      viewer.scene.verticalExaggeration = v;
+      document.getElementById('exagVal').textContent = v.toFixed(1);
+    });
+
+    const pickEl = document.getElementById('pick');
+
+    // 點擊位置的標記圖示,貼地顯示且不被地形遮住
+    const PIN_SVG = '<svg xmlns="http://www.w3.org/2000/svg" width="28" height="40" viewBox="0 0 28 40">'
+      + '<path d="M14 1C7 1 1 6.6 1 13.6 1 23 14 39 14 39s13-16 13-25.4C27 6.6 21 1 14 1z" fill="#e53935" stroke="#fff" stroke-width="2"/>'
+      + '<circle cx="14" cy="14" r="5" fill="#fff"/></svg>';
+    const pickMarker = viewer.entities.add({
+      show: false,
+      billboard: {
+        image: `data:image/svg+xml;charset=utf-8,${encodeURIComponent(PIN_SVG)}`,
+        verticalOrigin: Cesium.VerticalOrigin.BOTTOM,
+        heightReference: Cesium.HeightReference.CLAMP_TO_GROUND,
+        disableDepthTestDistance: Number.POSITIVE_INFINITY,
+      },
+    });
+
+    // 只顯示最後一次點擊的查詢結果,避免較早的查詢晚回來時覆蓋
+    let pickSeq = 0;
+
+    // 點擊位置的經緯度,高程取自地形最細層級圖磚
+    new Cesium.ScreenSpaceEventHandler(viewer.scene.canvas).setInputAction(async (click) => {
+      const ray = viewer.camera.getPickRay(click.position);
+      const position = ray && viewer.scene.globe.pick(ray, viewer.scene);
+      if (!position) return;
+      const seq = ++pickSeq;
+      pickMarker.position = position;
+      pickMarker.show = true;
+      const carto = Cesium.Cartographic.fromCartesian(position);
+      const lon = Cesium.Math.toDegrees(carto.longitude).toFixed(6);
+      const lat = Cesium.Math.toDegrees(carto.latitude).toFixed(6);
+      let heightText = '—';
+      if (viewer.terrainProvider === tpeTerrain) {
+        try {
+          const [sample] = await Cesium.sampleTerrainMostDetailed(tpeTerrain, [carto.clone()]);
+          if (sample && Number.isFinite(sample.height)) heightText = `${sample.height.toFixed(2)} m`;
+        } catch (e) {
+          console.error('高程查詢失敗:', e);
+        }
+      }
+      if (seq !== pickSeq) return;
+      const list = document.createElement('ul');
+      for (const text of [`經度 ${lon}`, `緯度 ${lat}`, `高程 ${heightText}`]) {
+        const item = document.createElement('li');
+        item.textContent = text;
+        list.appendChild(item);
+      }
+      pickEl.replaceChildren(list);
+    }, Cesium.ScreenSpaceEventType.LEFT_CLICK);
+  </script>
+</body>
+</html>

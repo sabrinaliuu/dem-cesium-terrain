@@ -1,0 +1,31 @@
+# 來源 DEM（檔案大，需自行從政府資料開放平臺下載）
+data/dem/*
+!data/dem/.gitkeep
+!data/dem/README.md
+
+# 地形圖磚成果
+terrain-for-cesium/*/
+!terrain-for-cesium/nginx/
+
+# 執行後產生的裁切 DEM
+output/
+
+# 先前的實驗與舊裁切成果
+archive/
+
+# GDAL 統計檔
+*.aux.xml
+
+# Python
+__pycache__/
+*.pyc
+
+# Node
+node_modules/
+
+# 本機設定
+.claude/
+
+# 系統檔
+.DS_Store
+Thumbs.db

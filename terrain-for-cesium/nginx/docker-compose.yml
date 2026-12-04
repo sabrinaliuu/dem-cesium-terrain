@@ -1,0 +1,14 @@
+# nginx 預覽:以靜態檔提供 index.html 與未壓縮版地形圖磚,圖磚由 nginx 即時 gzip
+name: dem-terrain
+
+services:
+  nginx:
+    image: nginx:stable-alpine
+    container_name: dem-terrain-nginx
+    ports:
+      - "8091:80"
+    volumes:
+      - ./default.conf:/etc/nginx/conf.d/default.conf:ro
+      - ../index.html:/usr/share/nginx/html/index.html:ro
+      - ../tpe_districts.geojson:/usr/share/nginx/html/tpe_districts.geojson:ro
+      - ../tpe_dem_20m_2020:/usr/share/nginx/html/tpe_dem_20m_2020:ro
